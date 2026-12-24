@@ -77,6 +77,30 @@ def test_round_trip(figure):
     assert again.calibration().to_data([(50, 50)])[0] == pytest.approx([10 ** 1.5, 2.5])
 
 
+def saved_by_1_0_0(figure):
+    data = json.loads(json.dumps(figure.to_dict()))
+    del data["reading"]
+    return data
+
+
+def test_values_misread_by_1_0_0_are_listed(figure):
+    for key, text in zip(KEYS, ("10^1", "10³", "10 3", "10⁻³")):
+        figure.set_text(key, text)
+    old = Figure.from_dict(saved_by_1_0_0(figure))
+    assert old.state["texts"] == figure.state["texts"]          # 入れた文字は変えない
+    assert old.reread == [("x2", "10³", 103, 1000), ("y1", "10 3", 103, None)]
+    assert Figure.from_dict(old.to_dict()).reread == []         # この版で保存し直したら、もう知らせない
+
+
+def test_projects_of_1_0_0_open_the_same(figure):
+    for key, point, text in zip(KEYS, ((0, 100), (100, 100), (0, 100), (0, 0)), ("0", "1e3", "2×10^-3", "10 000")):
+        figure.set_axis_point(key, point)
+        figure.set_text(key, text)
+    old = Figure.from_dict(saved_by_1_0_0(figure))
+    assert old.state == figure.state and old.reread == []
+    assert old.calibration().to_data([(50, 0)])[0] == pytest.approx([500, 10000])
+
+
 def test_broken_parts_become_defaults():
     figure = Figure.from_dict({"image": "", "state": {"current": 9, "scales": ["log"]}, "auto": {"x": 1}})
     assert figure.name == "図" and figure.state["current"] == 0 and figure.state["scales"] == ("log", "linear")

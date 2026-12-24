@@ -45,6 +45,18 @@ def window_for(ctx):
     return DigitizerWindow(ctx)
 
 
+def reread_text(figures):
+    """1.0.0 が読み違えていた目盛りの値を、どう読み直したかの説明。"""
+    lines = ["前の版(1.0.0)が読み違えていた目盛りの値を、正しく読み直しました。読み取った値も変わります。", ""]
+    for f in figures:
+        for key, text, before, now in f.reread:
+            after = f"{now:g}" if now is not None else "読めません(10^3 のように書き直してください)"
+            lines.append(f"「{f.name}」の {key.upper()}「{text}」: {before:g} → {after}")
+    if any(f.sent for f in figures):
+        lines += ["", "グラフに送ってあるデータセットは、前の値のままです。「グラフに送る」で「更新する」を選ぶと直ります。"]
+    return "\n".join(lines)
+
+
 class DigitizerWindow(QWidget):
     def __init__(self, ctx):
         super().__init__(ctx.parent_widget, Qt.WindowType.Window)
@@ -353,3 +365,6 @@ class DigitizerWindow(QWidget):
                                 "プラグインを更新してください。いまの版で図を足しても、プロジェクトには保存されません。", TITLE)
         elif failed:
             self.ctx.show_error("読めない図がありました: " + "、".join(failed), TITLE)
+        changed = [f for f in self.editor.figures if f.reread]
+        if changed:
+            self.ctx.show_error(reread_text(changed), TITLE)

@@ -329,6 +329,28 @@ def test_save_and_reopen(window, plot, ctx, tmp_path):
     fresh.deleteLater()
 
 
+def test_misread_values_of_1_0_0_are_told(window, plot, ctx):
+    """1.0.0 は 10³ を 103 と読んでいた。黙って値を変えず、どれがどう変わったかを知らせる。"""
+    calibrate(window, plot)
+    type_text(window.side.calibrate.values["x2"], "10³")
+    window.editor.set_mode("points")
+    click(window, plot.to_pixel(5, 5)[0])
+    window.send()
+    data = json.loads(json.dumps(ctx.save_project()))
+    ctx.load_project(data)
+    assert not ctx.messages                 # この版で保存したものは、何も言わない
+    del data["figures"][0]["reading"]
+    ctx.load_project(data)
+    text = ctx.messages[-1][2]
+    assert "「Fig3」の X2「10³」: 103 → 1000" in text and "更新する" in text and len(ctx.messages) == 1
+    assert window.editor.calibration()[0].to_data(plot.to_pixel(5, 5))[0] == pytest.approx([500, 5], abs=2)
+    data["figures"][0]["state"]["texts"]["x2"], data["figures"][0]["sent"] = "10 3", {}
+    ctx.load_project(data)
+    assert "103 → 読めません" in ctx.messages[-1][2] and "更新する" not in ctx.messages[-1][2]
+    assert window.editor.mode == "calibrate" and "「10 3」" in window.side.calibrate.status.text()
+    assert len(window.editor.f.series["points"]) == 1
+
+
 def test_newer_data_is_kept(window, ctx, path):
     newer = {"format": 99, "figures": [{"something": 1}]}
     ctx.load_project(newer)

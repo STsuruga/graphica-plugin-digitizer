@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from digitizer.calibrate import Calibration, CalibrationError, format_value, parse_number, tilt_degrees
+from digitizer.calibrate import (Calibration, CalibrationError, format_value, parse_number, parse_number_v1,
+                                 tilt_degrees)
 
 POINTS = {"x1": (100, 400), "x2": (500, 400), "y1": (100, 400), "y2": (100, 100)}
 VALUES = {"x1": 0, "x2": 10, "y1": -1, "y2": 2}
@@ -18,6 +19,30 @@ def rotate(points, degrees):
 ])
 def test_parse_number(text, value):
     assert parse_number(text) == (pytest.approx(value) if value is not None else None)
+
+
+@pytest.mark.parametrize("text, value", [
+    ("10³", 1000), ("10²", 100), ("10⁰", 1), ("10⁻³", 1e-3), ("10⁺²", 100), ("2×10³", 2000), ("2.5 × 10⁻³", 2.5e-3),
+    ("１０³", 1000), ("10 ³", 1000), ("10^³", 1000), ("10⁻", None), ("10³²", 1e32), ("10^3²", None),
+    ("5³", None), ("110³", None), ("³", None), ("10₃", None), ("x₁", None),
+])
+def test_superscripts_are_exponents(text, value):
+    assert parse_number(text) == (pytest.approx(value) if value is not None else None)
+
+
+@pytest.mark.parametrize("text, value", [
+    ("10 3", None), ("10\u00a03", None), ("10\u20093", None), ("10　3", None), ("10 -3", None), ("2×10 3", None),
+    ("2 10^3", None), ("0.5 1", None), ("1 2 3", None), ("10^1 2", None), ("0 100", None),
+    # 3桁ごとの区切りと、記号の前後の空白は、これまでどおり読む
+    ("10 000", 10000), ("1\u2009234\u2009567.5", 1234567.5), ("- 5", -5), ("2 × 10 ^ -3", 2e-3), ("1 e 3", 1000),
+])
+def test_numbers_broken_by_spaces(text, value):
+    assert parse_number(text) == (pytest.approx(value) if value is not None else None)
+
+
+@pytest.mark.parametrize("text, value", [("10³", 103), ("10 3", 103), ("2×10^-3", 2e-3), ("10⁻³", None)])
+def test_reading_of_version_1_0_0(text, value):
+    assert parse_number_v1(text) == (pytest.approx(value) if value is not None else None)
 
 
 def test_linear():
