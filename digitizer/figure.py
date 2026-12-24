@@ -16,7 +16,8 @@ EMPTY = {
     "points": dict.fromkeys(KEYS), "texts": dict.fromkeys(KEYS, ""), "scales": (LINEAR, LINEAR),
     "names": ("X", "Y"), "tilted": False, "series": (), "current": 0,
 }
-AUTO = {"color": None, "tolerance": 25, "kind": LINE, "region": None, "exclude": (), "step": 1}
+# at は色を選んだ位置。似た色の線が並んでいるとき、どの線かを決めるのに使う
+AUTO = {"color": None, "at": None, "tolerance": 25, "kind": LINE, "region": None, "exclude": (), "step": 1}
 
 
 def new_series(name, color="#1f77b4", kind=SCATTER, points=()):
@@ -145,7 +146,7 @@ class Figure:
         }
         auto = data.get("auto") or {}
         figure.auto.update({k: auto[k] for k in AUTO if auto.get(k) is not None})
-        for key in ("color", "region"):
+        for key in ("color", "at", "region"):
             if figure.auto[key] is not None:
                 figure.auto[key] = tuple(figure.auto[key])
         figure.auto["exclude"] = tuple(tuple(box) for box in figure.auto["exclude"])

@@ -256,6 +256,31 @@ def test_exclude_the_legend(window, plot):
     assert editor.f.auto["exclude"] == () and len(editor.preview.points) == 12
 
 
+def test_the_clicked_one_of_similar_lines(window, ctx, tmp_path):
+    x = np.linspace(0, 10, 500)
+    lines = ((lambda x: 3 + 0.2 * x, "#1f77b4"), (lambda x: 4.6 + 0.2 * x, "#4a90c4"))
+    plot = Plot(lambda ax: [ax.plot(x, f(x), color=c, lw=1.5) for f, c in lines])
+    (tmp_path / "two.png").write_bytes(plot.png())
+    window.open_files([str(tmp_path / "two.png")])
+    window.canvas.fit()
+    calibrate(window, plot)
+    editor = window.editor
+    editor.set_mode("auto")
+    for f, _color in lines:
+        click(window, plot.to_pixel(5, f(5))[0])
+        found = editor.calibration()[0].to_data(editor.preview.points)
+        assert len(found) > 455 and np.abs(found[:, 1] - f(found[:, 0])).max() < 0.1
+    data = json.loads(json.dumps(ctx.save_project()))
+    assert editor.f.auto["at"] is not None
+    window.side.auto.take.click()
+    assert editor.f.auto["at"] is None
+    del data["figures"][1]["auto"]["at"]        # 1.0.0 で保存したもの
+    ctx.load_project(data)
+    editor.set_mode("auto")
+    editor.update_preview()
+    assert len(editor.preview.points) > 455
+
+
 def test_background_click_is_refused(window, plot):
     window.editor.set_mode("auto")
     notes = []

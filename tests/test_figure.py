@@ -67,7 +67,7 @@ def test_round_trip(figure):
     figure.change(scales=("log", "linear"), names=("q (1/Å)", "I"))
     figure.add_point((50.12345, 50))
     figure.set_series(kind=LINE, sort=False)
-    figure.auto.update(color=(1, 2, 3), region=(1.5, 2, 30, 40), exclude=((1, 2, 3, 4),))
+    figure.auto.update(color=(1, 2, 3), at=(5.5, 6), region=(1.5, 2, 30, 40), exclude=((1, 2, 3, 4),))
     figure.sent = {figure.series["id"]: "abc"}
     again = Figure.from_dict(json.loads(json.dumps(figure.to_dict())))
     assert again.series["points"] == ((50.123, 50.0),)

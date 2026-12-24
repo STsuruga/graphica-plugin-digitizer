@@ -14,6 +14,9 @@ _LEVELS = np.arange(256, dtype=np.float32) / 255
 _GAMMA = np.where(_LEVELS <= 0.04045, _LEVELS / 12.92, ((_LEVELS + 0.055) / 1.055) ** 2.4).astype(np.float32)
 _EIGHT = np.ones((3, 3), bool)
 MAX_RUNS = 8            # 1列の中で、線の候補として比べるかたまりの数
+COLOR_COST = 1.0        # 線を選ぶとき、許容幅いっぱいの色の差を、何画素のすき間と同じに見るか(1列あたり)
+JOIN_PART = 0.01        # 破線の切れ目としてつなぐ幅。範囲の幅との比
+LONG_PART = 0.15        # その色のある列の、この割合より長く続くものを、線と見る(凡例の見本は短い)
 THIN_RADIUS = 2.5       # これより細い(または小さい)マーカーは、かたまりごとに1つと数える
 
 
@@ -101,30 +104,45 @@ def color_mask(rgb, color, tolerance, region=None):
     return distance <= tolerance, distance, (left, top)
 
 
+def ink_depth(rgb, mask, background):
+    """マスクの中の画素の、背景との色の差(外は 0)。線の芯ほど大きい。"""
+    out = np.zeros(mask.shape, np.float32)
+    out[mask] = color_distance(rgb[mask], background)
+    return out
+
+
 # -------------------------------------------------------------------- 線
 def _runs(column):
     edges = np.flatnonzero(np.diff(np.concatenate([[0], column.view(np.int8), [0]])))
     return edges[::2], edges[1::2]
 
 
-def trace_line(mask, distance, tolerance, origin=(0, 0), step=1):
+def trace_line(mask, distance, tolerance, origin=(0, 0), step=1, ink=None, click=None):
     """線の位置を、画素の列ごとに1点ずつ返す。(n, 2)。
 
-    1列に同じ色のかたまりがいくつかあるとき(凡例、ほかの線の一部)は、左右とのつながりが
-    全体でいちばん滑らかになる組を選ぶ。
+    1列に同じ色のかたまりがいくつかあるとき(凡例、似た色のほかの線)は、左右とのつながりが滑らかで、
+    選んだ色に近い組を選ぶ。ink は背景との色の差で、線の芯の画素を知るために使う。
+    click は色を選んだ位置(画像の座標)で、線の上なら、必ずその線を通す。
     """
+    mask, clicked = _keep_clicked_line(mask, click, origin)
     weight = np.where(mask, 1.0 - distance / (tolerance + 1e-6) * 0.9, 0.0)
-    columns, candidates = [], []
+    ink = -distance if ink is None else ink
+    columns, candidates, colors = [], [], []
     for x in np.flatnonzero(mask.any(axis=0)):
         start, stop = _runs(mask[:, x])
-        if len(start) > MAX_RUNS:
+        if clicked is not None and x == clicked[1]:
+            keep = (start <= clicked[0]) & (clicked[0] < stop)
+            start, stop = start[keep], stop[keep]
+        elif len(start) > MAX_RUNS:
             keep = np.sort(np.argsort(start - stop, kind="stable")[:MAX_RUNS])
             start, stop = start[keep], stop[keep]
+        core = [a + int(ink[a:b, x].argmax()) for a, b in zip(start, stop)]
         columns.append(int(x))
         candidates.append((start, stop))
+        colors.append(COLOR_COST * distance[core, x] / (tolerance + 1e-6))
     if not columns:
         return np.empty((0, 2))
-    chosen = _smoothest(columns, candidates)
+    chosen = _smoothest(candidates, colors)
     top = np.array([c[0][k] for c, k in zip(candidates, chosen)])
     bottom = np.array([c[1][k] for c, k in zip(candidates, chosen)])
     rows = np.arange(mask.shape[0]) + 0.5
@@ -134,15 +152,47 @@ def trace_line(mask, distance, tolerance, origin=(0, 0), step=1):
     return points[::max(1, int(step))]
 
 
-def _smoothest(columns, candidates):
-    """列ごとのかたまりの選び方(動的計画法)。となりとのすき間の合計を最小にする。"""
-    cost, back = np.zeros(len(candidates[0][0])), []
-    for (a0, b0), (a1, b1) in zip(candidates, candidates[1:]):
+def _keep_clicked_line(mask, click, origin, reach=3):
+    """(クリックした線と並んで走るほかの線を除いたマスク, クリックした線の画素 (行, 列))。
+
+    凡例の見本のように短いものをクリックしたときは、どの線か決められないので、何も除かず、画素は None。
+    """
+    if click is None:
+        return mask, None
+    row, col = int(np.floor(click[1] - origin[1])), int(np.floor(click[0] - origin[0]))
+    top, left = max(row - reach, 0), max(col - reach, 0)
+    near = np.argwhere(mask[top:max(row + reach + 1, 0), left:max(col + reach + 1, 0)]) + (top, left)
+    if not len(near):
+        return mask, None
+    pixel = tuple(near[np.hypot(*(near - (row, col)).T).argmin()])
+    joined = ndimage.maximum_filter(mask, 2 * max(4, round(JOIN_PART * mask.shape[1])) + 1)
+    labels, _count = ndimage.label(joined, _EIGHT)
+    labels = np.where(mask, labels, 0)
+    boxes = ndimage.find_objects(labels)
+    long = LONG_PART * np.count_nonzero(mask.any(axis=0))
+    mine = (labels == labels[pixel]).any(axis=0)
+    if np.count_nonzero(mine) < long:
+        return mask, None
+    others = []
+    for k, box in enumerate(boxes, start=1):
+        if k == labels[pixel] or box is None or box[1].stop - box[1].start < long:
+            continue
+        theirs = (labels[box] == k).any(axis=0)
+        # 途中で切れた同じ線の続きは、列が重ならないので残る
+        if np.count_nonzero(theirs) >= long and np.count_nonzero(theirs & mine[box[1]]) >= 0.5 * np.count_nonzero(theirs):
+            others.append(k)
+    return (mask & ~np.isin(labels, others) if others else mask), pixel
+
+
+def _smoothest(candidates, colors):
+    """列ごとのかたまりの選び方(動的計画法)。となりとのすき間と、色の違いの合計を最小にする。"""
+    cost, back = colors[0], []
+    for (a0, b0), (a1, b1), color in zip(candidates, candidates[1:], colors[1:]):
         gap = np.maximum(0, np.maximum(a1[:, None] - b0[None], a0[None] - b1[:, None]))
         middle = np.abs((a1 + b1)[:, None] - (a0 + b0)[None]) / 2
         total = cost[None] + gap + 0.05 * middle
         back.append(total.argmin(axis=1))
-        cost = total.min(axis=1)
+        cost = total.min(axis=1) + color
     k = int(cost.argmin())
     chosen = [k]
     for link in reversed(back):
