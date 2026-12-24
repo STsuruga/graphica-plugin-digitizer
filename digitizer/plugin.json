@@ -1,0 +1,8 @@
+{
+  "name": "Graph Digitizer",
+  "version": "1.0.0",
+  "api_version": "2.3",
+  "author": "STsuruga",
+  "description": "論文や資料の図の画像から数値を読み取り、データセットにする(P-115)",
+  "requires": ["numpy", "pandas", "scipy"]
+}
