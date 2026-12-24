@@ -67,6 +67,7 @@ Graphica のプラグイン。図の画像から数値を読み取り、本体�
 
 - 2026-12-24: v1.0.0 をリリース(https://github.com/STsuruga/graphica-plugin-digitizer/releases/tag/v1.0.0)。
   PyPI の 2.8.1 で CI 通過(101 件)。Releases の 2.8.1 の exe(Windows)で、導入・抽出・送信・Undo・更新・保存と復元・終了を自動操作で確認。
-  本体の進捗表と `docs/plugin_index.json` に登録済み(STsuruga/Graphica#181)。
-- 未確認: macOS、実際の論文の図。Wiki の「プラグイン一覧」は、差分をユーザーに見せて了承を得てから push する。
+  本体の進捗表と `docs/plugin_index.json`(STsuruga/Graphica#181)、Wiki の「プラグイン一覧」に登録済み。
+- 未確認: macOS、実際の論文の図。
+- 新しい版を出したら、進捗表・ハブ・Wiki(表の版とリンク)も更新する。Wiki は push の前に差分を見せて了承を得る。
 - 次の版の候補は「見送ったこと」を参照。
