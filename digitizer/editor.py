@@ -6,7 +6,8 @@ import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .calibrate import KEYS, CalibrationError
-from .extract import background_color, clip_region, color_distance, find_frame, find_markers, pick_color, trace_line
+from .extract import (background_color, clip_region, color_distance, find_frame, find_markers, ink_depth, pick_color,
+                      trace_line)
 from .figure import FORMAT, LINE, SCATTER, Figure
 from .images import ImageError, decode, to_array
 
@@ -216,7 +217,7 @@ class Editor(QObject):
         if color_distance(np.array(color, np.uint8), background) < 5:
             self.notice.emit("背景の色です。線かマーカーの上をクリックしてください。")
             return
-        self.set_auto(now=True, color=color)
+        self.set_auto(now=True, color=color, at=(float(x), float(y)))
 
     def _refresh_preview(self):
         if self.mode == "auto" and self.f is not None and self.f.auto["color"] is not None:
@@ -241,7 +242,8 @@ class Editor(QObject):
                 a, b, c, d = clip_region(box, self.rgb.shape)
                 mask[max(b - top, 0):max(d - top, 0), max(a - left, 0):max(c - left, 0)] = False
             if f.auto["kind"] == LINE:
-                points = trace_line(mask, self._distance, tolerance, (left, top), f.auto["step"])
+                ink = ink_depth(self.rgb[top:bottom, left:right], mask, background_color(self.rgb))
+                points = trace_line(mask, self._distance, tolerance, (left, top), f.auto["step"], ink, f.auto["at"])
                 self.preview = Preview(points, mask, (left, top), 0)
             else:
                 found = find_markers(mask, (left, top))
@@ -265,7 +267,7 @@ class Editor(QObject):
             f.set_series(points=points, kind=kind)
         else:
             f.set_series(points=f.series["points"] + points)
-        f.auto["color"], self.preview = None, None
+        f.auto["color"] = f.auto["at"] = self.preview = None
         self.notice.emit(f"{len(points)} 点を「{f.series['name']}」に入れました")
         self.touch()
 

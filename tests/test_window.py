@@ -256,6 +256,31 @@ def test_exclude_the_legend(window, plot):
     assert editor.f.auto["exclude"] == () and len(editor.preview.points) == 12
 
 
+def test_the_clicked_one_of_similar_lines(window, ctx, tmp_path):
+    x = np.linspace(0, 10, 500)
+    lines = ((lambda x: 3 + 0.2 * x, "#1f77b4"), (lambda x: 4.6 + 0.2 * x, "#4a90c4"))
+    plot = Plot(lambda ax: [ax.plot(x, f(x), color=c, lw=1.5) for f, c in lines])
+    (tmp_path / "two.png").write_bytes(plot.png())
+    window.open_files([str(tmp_path / "two.png")])
+    window.canvas.fit()
+    calibrate(window, plot)
+    editor = window.editor
+    editor.set_mode("auto")
+    for f, _color in lines:
+        click(window, plot.to_pixel(5, f(5))[0])
+        found = editor.calibration()[0].to_data(editor.preview.points)
+        assert len(found) > 455 and np.abs(found[:, 1] - f(found[:, 0])).max() < 0.1
+    data = json.loads(json.dumps(ctx.save_project()))
+    assert editor.f.auto["at"] is not None
+    window.side.auto.take.click()
+    assert editor.f.auto["at"] is None
+    del data["figures"][1]["auto"]["at"]        # 1.0.0 で保存したもの
+    ctx.load_project(data)
+    editor.set_mode("auto")
+    editor.update_preview()
+    assert len(editor.preview.points) > 455
+
+
 def test_background_click_is_refused(window, plot):
     window.editor.set_mode("auto")
     notes = []
@@ -327,6 +352,28 @@ def test_save_and_reopen(window, plot, ctx, tmp_path):
     fresh = DigitizerWindow(FakePluginContext(project_data=data, data_dir=str(tmp_path)))
     assert len(fresh.editor.figures) == 1
     fresh.deleteLater()
+
+
+def test_misread_values_of_1_0_0_are_told(window, plot, ctx):
+    """1.0.0 は 10³ を 103 と読んでいた。黙って値を変えず、どれがどう変わったかを知らせる。"""
+    calibrate(window, plot)
+    type_text(window.side.calibrate.values["x2"], "10³")
+    window.editor.set_mode("points")
+    click(window, plot.to_pixel(5, 5)[0])
+    window.send()
+    data = json.loads(json.dumps(ctx.save_project()))
+    ctx.load_project(data)
+    assert not ctx.messages                 # この版で保存したものは、何も言わない
+    del data["figures"][0]["reading"]
+    ctx.load_project(data)
+    text = ctx.messages[-1][2]
+    assert "「Fig3」の X2「10³」: 103 → 1000" in text and "更新する" in text and len(ctx.messages) == 1
+    assert window.editor.calibration()[0].to_data(plot.to_pixel(5, 5))[0] == pytest.approx([500, 5], abs=2)
+    data["figures"][0]["state"]["texts"]["x2"], data["figures"][0]["sent"] = "10 3", {}
+    ctx.load_project(data)
+    assert "103 → 読めません" in ctx.messages[-1][2] and "更新する" not in ctx.messages[-1][2]
+    assert window.editor.mode == "calibrate" and "「10 3」" in window.side.calibrate.status.text()
+    assert len(window.editor.f.series["points"]) == 1
 
 
 def test_newer_data_is_kept(window, ctx, path):

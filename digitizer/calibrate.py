@@ -11,6 +11,8 @@ LINEAR, LOG = "linear", "log"
 KEYS = ("x1", "x2", "y1", "y2")
 _NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
 _POWER = re.compile(rf"(?:({_NUMBER})[*x])?10\^\(?([+-]?\d+(?:\.\d+)?)\)?")
+_SUPERSCRIPT = re.compile("\\^?([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)")
+_GROUPED = re.compile(r"[+-]? *[1-9]\d{0,2}(?: \d{3})+(?:\.\d*)?")      # 10 000 のような、3桁ごとの区切り
 
 
 class CalibrationError(ValueError):
@@ -18,7 +20,21 @@ class CalibrationError(ValueError):
 
 
 def parse_number(text):
-    """「0.01」「1e-3」「10^-3」「2×10^-3」を読む。読めなければ None。"""
+    """「0.01」「1e-3」「10^-3」「2×10⁻³」を読む。読めなければ None。
+
+    「10 3」のように数字の間が空いたものは、上付きが外れた 10³ かもしれないので読まない。
+    """
+    text = _SUPERSCRIPT.sub(r"^\1", text)       # NFKC は、上付きの 3 をただの 3 にしてしまう
+    if any(unicodedata.decomposition(c).startswith("<sub>") for c in text):
+        return None
+    spaced = unicodedata.normalize("NFKC", text).strip()
+    if re.search(r"[\d.] +[\d.]", spaced) and not _GROUPED.fullmatch(spaced):
+        return None
+    return parse_number_v1(text)
+
+
+def parse_number_v1(text):
+    """1.0.0 の読み方。上付きと空白を区別しない。前の版で保存した較正が、別の値になるかを調べるために残す。"""
     text = unicodedata.normalize("NFKC", text).replace("\u2212", "-").replace("\u00d7", "*").replace(" ", "")
     if re.fullmatch(_NUMBER, text):
         value = float(text)

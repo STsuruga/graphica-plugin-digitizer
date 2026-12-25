@@ -6,16 +6,18 @@ state は書き換えずに作り直す。元に戻す操作は前の state を�
 import base64
 import uuid
 
-from .calibrate import KEYS, LINEAR, LOG, Calibration, CalibrationError, parse_number
+from .calibrate import KEYS, LINEAR, LOG, Calibration, CalibrationError, parse_number, parse_number_v1
 
 FORMAT = 1
+READING = 2             # 目盛りの値の読み方の版。1 は 1.0.0(10³ を 103 と読んでいた)
 UNDO_LIMIT = 200
 SCATTER, LINE = "Scatter", "Line"           # 本体のプロットの種別の名前
 EMPTY = {
     "points": dict.fromkeys(KEYS), "texts": dict.fromkeys(KEYS, ""), "scales": (LINEAR, LINEAR),
     "names": ("X", "Y"), "tilted": False, "series": (), "current": 0,
 }
-AUTO = {"color": None, "tolerance": 25, "kind": LINE, "region": None, "exclude": (), "step": 1}
+# at は色を選んだ位置。似た色の線が並んでいるとき、どの線かを決めるのに使う
+AUTO = {"color": None, "at": None, "tolerance": 25, "kind": LINE, "region": None, "exclude": (), "step": 1}
 
 
 def new_series(name, color="#1f77b4", kind=SCATTER, points=()):
@@ -29,6 +31,7 @@ class Figure:
         self.state = {**EMPTY, "series": (new_series(f"{name} 1", color),)}
         self.auto = dict(AUTO)          # 自動抽出の設定。元に戻す操作の対象にしない
         self.sent = {}                  # {系列の id: 本体の dataset_id}
+        self.reread = []                # 前の版と値が変わった目盛り: (KEYS の名前, 文字, 前の値, 今の値か None)
         self._undo, self._redo, self._last_tag = [], [], None
 
     # ---------------------------------------------------------------- 変更
@@ -75,7 +78,7 @@ class Figure:
         s = self.state
         for key in KEYS:
             if s["texts"][key].strip() and parse_number(s["texts"][key]) is None:
-                raise CalibrationError(f"「{s['texts'][key]}」を数値として読めません(例: 0.5、1e-3、10^-3)。")
+                raise CalibrationError(f"「{s['texts'][key]}」を数値として読めません(例: 0.5、1e-3、10^3、2×10³)。")
         return Calibration(s["points"], {k: parse_number(t) for k, t in s["texts"].items()}, s["scales"], s["tilted"])
 
     # ---------------------------------------------------------------- 系列
@@ -120,7 +123,7 @@ class Figure:
     def to_dict(self):
         s = self.state
         series = [{**one, "points": [[round(v, 3) for v in p] for p in one["points"]]} for one in s["series"]]
-        return {"name": self.name, "source": self.source, "image": base64.b64encode(self.image).decode("ascii"),
+        return {"name": self.name, "source": self.source, "reading": READING, "image": base64.b64encode(self.image).decode("ascii"),
                 "state": {**s, "series": series}, "auto": dict(self.auto), "sent": dict(self.sent)}
 
     @classmethod
@@ -143,11 +146,14 @@ class Figure:
         }
         auto = data.get("auto") or {}
         figure.auto.update({k: auto[k] for k in AUTO if auto.get(k) is not None})
-        for key in ("color", "region"):
+        for key in ("color", "at", "region"):
             if figure.auto[key] is not None:
                 figure.auto[key] = tuple(figure.auto[key])
         figure.auto["exclude"] = tuple(tuple(box) for box in figure.auto["exclude"])
         figure.sent = {str(k): str(v) for k, v in (data.get("sent") or {}).items()}
+        if data.get("reading") is None:         # 1.0.0 で保存した図
+            read = [(k, t, parse_number_v1(t), parse_number(t)) for k, t in figure.state["texts"].items()]
+            figure.reread = [r for r in read if r[2] is not None and r[2] != r[3]]
         return figure
 
 

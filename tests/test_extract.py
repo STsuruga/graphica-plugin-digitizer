@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 from digitizer.calibrate import Calibration
-from digitizer.extract import (background_color, color_distance, color_mask, find_frame, find_markers, pick_color,
-                               trace_line)
+from digitizer.extract import (background_color, color_distance, color_mask, find_frame, find_markers, ink_depth,
+                               pick_color, trace_line)
 from figures import Plot, rgb_of
 
 X = np.linspace(0.3, 9.7, 24)
@@ -102,6 +102,78 @@ def test_trace_ignores_the_legend_and_crossings():
         ax.plot(x, 8 - 0.6 * x, color="tab:blue", lw=1.5, label="B")
         ax.legend(loc="upper right")
     found = trace(Plot(draw), "tab:red", 30)
+    assert np.abs(found[:, 1] - (3 + 0.2 * found[:, 0])).max() < 0.08
+
+
+def trace_clicked(plot, spot, tolerance=25):
+    """画面と同じように、画像の spot をクリックして線を拾う。"""
+    left, top, right, bottom = region = find_frame(plot.rgb)
+    mask, distance, origin = color_mask(plot.rgb, pick_color(plot.rgb, *spot), tolerance, region)
+    ink = ink_depth(plot.rgb[top:bottom, left:right], mask, background_color(plot.rgb))
+    return Calibration(*plot.corners()).to_data(trace_line(mask, distance, tolerance, origin, 1, ink, spot))
+
+
+PIXEL = 10 / 308            # 軸の高さは 308 画素
+CURVES = {
+    "parallel": (lambda x: 3 + 0.2 * x, lambda x: 4.6 + 0.2 * x),
+    "flat": (lambda x: 5 + 2 * np.sin(x), lambda x: 1 + 0 * x),
+    "waves": (lambda x: 3 + 1.5 * np.sin(2 * x), lambda x: 7 + 1.5 * np.sin(2 * x + 1)),
+}
+
+
+@pytest.mark.parametrize("curves", CURVES)
+@pytest.mark.parametrize("colors", [("#1f77b4", "#4a90c4"), ("#d62728", "#e8595a"), ("#1f77b4", "#1f77b4")])
+@pytest.mark.parametrize("style, count", [("-", 455), ("--", 280)])
+def test_the_clicked_one_of_similar_lines(curves, colors, style, count):
+    """許容幅に入る色の線が2本あっても、クリックした方だけを拾う。"""
+    x = np.linspace(0, 10, 500)
+
+    def draw(ax):
+        for f, color in zip(CURVES[curves], colors):
+            ax.plot(x, f(x), style, color=color, lw=1.5)
+    plot = Plot(draw)
+    for f in CURVES[curves]:
+        # 破線の切れ目でない所をクリックする
+        near = [plot.to_pixel(u, f(u))[0] for u in np.linspace(3, 3.3, 15)]
+        spot = max(near, key=lambda p: color_distance(plot.rgb[int(p[1]), int(p[0])], (255, 255, 255)))
+        found = trace_clicked(plot, tuple(spot))
+        assert len(found) > count
+        assert np.abs(found[:, 1] - f(found[:, 0])).max() < 3 * PIXEL       # 2本は 40 画素より離れている
+
+
+def test_similar_lines_that_cross():
+    x = np.linspace(0, 10, 500)
+    lines = ((lambda x: 2 + 0.6 * x, "#1f77b4"), (lambda x: 8 - 0.6 * x, "#4a90c4"))
+    plot = Plot(lambda ax: [ax.plot(x, f(x), color=c, lw=1.5) for f, c in lines])
+    for f, _color in lines:
+        found = trace_clicked(plot, tuple(plot.to_pixel(3, f(3))[0]))
+        error = np.abs(found[:, 1] - f(found[:, 0]))
+        assert len(found) > 455 and error.max() < 5 * PIXEL     # 交点では、2本の塗りが1つになる
+        assert error[np.abs(found[:, 0] - 5) > 0.3].max() < 1.5 * PIXEL
+
+
+def test_a_click_on_the_legend_only_picks_the_color():
+    x = np.linspace(0, 10, 500)
+
+    def draw(ax):
+        ax.plot(x, 3 + 0.2 * x, color="tab:red", lw=1.5, label="A")
+        ax.legend(loc="upper right")
+    plot = Plot(draw)
+    (x0, y0), (x1, y1) = plot.ax.get_legend().get_lines()[0].get_window_extent().get_points()
+    found = trace_clicked(plot, ((x0 + x1) / 2, plot.rgb.shape[0] - (y0 + y1) / 2))
+    assert len(found) > 455 and np.abs(found[:, 1] - (3 + 0.2 * found[:, 0])).max() < 0.08
+
+
+def test_a_line_cut_in_two_is_kept_whole():
+    """文字などで途切れた線の、クリックしていない側も同じ線として拾う。"""
+    x = np.linspace(0, 10, 500)
+
+    def draw(ax):
+        ax.plot(x, 3 + 0.2 * x, color="tab:blue", lw=1.5)
+        ax.axvspan(4.5, 6, color="white", zorder=5)
+    plot = Plot(draw)
+    found = trace_clicked(plot, tuple(plot.to_pixel(2, 3.4)[0]))
+    assert found[:, 0].min() < 0.1 and found[:, 0].max() > 9.9
     assert np.abs(found[:, 1] - (3 + 0.2 * found[:, 0])).max() < 0.08
 
 
